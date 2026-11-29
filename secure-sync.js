@@ -197,8 +197,19 @@
     var email = document.getElementById('sync-email').value.trim();
     var password = document.getElementById('sync-password');
     document.getElementById('sync-message').textContent = 'در حال ورود…';
-    firebase.auth().signInWithEmailAndPassword(email, password.value).catch(function () {
-      document.getElementById('sync-message').textContent = 'ورود انجام نشد؛ ایمیل، رمز و اینترنت را بررسی کنید.';
+    firebase.auth().signInWithEmailAndPassword(email, password.value).catch(function (error) {
+      var code = error && typeof error.code === 'string' && /^auth\/[a-z-]+$/.test(error.code) ? error.code : '';
+      var messages = {
+        'auth/invalid-credential': 'ایمیل یا رمز ورود درست نیست.',
+        'auth/wrong-password': 'ایمیل یا رمز ورود درست نیست.',
+        'auth/user-not-found': 'ایمیل یا رمز ورود درست نیست.',
+        'auth/invalid-email': 'نشانی ایمیل معتبر نیست.',
+        'auth/network-request-failed': 'اتصال به سرویس ورود برقرار نشد؛ اینترنت را بررسی کنید.',
+        'auth/too-many-requests': 'تلاش‌های ورود بیش از حد بوده است؛ کمی بعد دوباره تلاش کنید.',
+        'auth/user-disabled': 'این حساب غیرفعال است.',
+        'auth/operation-not-allowed': 'روش ورود این حساب در سرویس فعال نیست.'
+      };
+      document.getElementById('sync-message').textContent = (messages[code] || 'ورود انجام نشد؛ دوباره تلاش کنید.') + (code ? ' (' + code + ')' : '');
     }).then(function () { password.value = ''; });
   });
   try {
