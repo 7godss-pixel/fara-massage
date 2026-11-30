@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>بررسی اتصال فرا ماساژ</title>
+  <style>
+    body { font: 17px/1.8 Tahoma, sans-serif; max-width: 38rem; margin: 2rem auto; padding: 0 1rem; color: #23271a; background: #fff; }
+    button { padding: .7rem 1.2rem; background: #53652a; color: white; border: 0; border-radius: .5rem; font: inherit; cursor: pointer; }
+    #result { white-space: pre-wrap; direction: ltr; text-align: left; overflow-wrap: anywhere; padding: 1rem; background: #f2f4ed; border-radius: .5rem; }
+  </style>
+</head>
+<body>
+  <h1>بررسی اتصال فرا ماساژ</h1>
+  <p>این آزمایش بدون دریافت ایمیل، رمز یا اطلاعات نوبت‌ها، اتصال به سرویس ورود را بررسی می‌کند.</p>
+  <button id="start" type="button">شروع بررسی</button>
+  <p>پس از پایان، متن کادر را برای پشتیبانی بفرستید.</p>
+  <div id="result" aria-live="polite">هنوز بررسی نشده است.</div>
+  <script>
+    document.getElementById('start').addEventListener('click', async function () {
+      var output = document.getElementById('result');
+      var button = document.getElementById('start');
+      button.disabled = true;
+      output.textContent = 'Checking…';
+      var controller = new AbortController();
+      var timer = setTimeout(function () { controller.abort(); }, 15000);
+      try {
+        var response = await fetch('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=AIzaSyCbwYye01xSwHHBFCh360-ZmkIu8gjKqyk', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ returnSecureToken: true }),
+          signal: controller.signal
+        });
+        var value = await response.json().catch(function () { return null; });
+        var error = value && value.error && typeof value.error.message === 'string' ? value.error.message : '';
+        output.textContent = 'Firebase login endpoint: HTTP ' + response.status + (error ? '\nService response: ' + error.replace(/[^A-Z0-9_ :.-]/gi, '').slice(0, 120) : '');
+      } catch (error) {
+        output.textContent = 'Firebase login endpoint: CONNECTION FAILED\nError: ' + (error && error.name ? error.name : 'unknown');
+      } finally {
+        clearTimeout(timer);
+        button.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
