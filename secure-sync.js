@@ -3,9 +3,11 @@
 
   var kinds = ['appts', 'pk', 'svcs', 'groups', 'contacts'];
   var state = { ready: false, writing: false, pending: false, blocked: false, base: null, revision: 0, latest: null, timer: null };
+  var loginRunning = false;
+  var authInitialized = false;
   var overlay = document.createElement('div');
-  overlay.style.cssText = 'position:fixed;inset:0;z-index:9999;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:20px';
-  overlay.innerHTML = '<form id="sync-login" style="width:100%;max-width:380px"><h2>ورود به فرا ماساژ</h2><label for="sync-email">ایمیل حساب مشترک</label><input id="sync-email" type="email" autocomplete="username" required><label for="sync-password">رمز عبور</label><input id="sync-password" type="password" autocomplete="current-password" required><p id="sync-message" aria-live="polite"></p><button class="b p" type="submit">ورود</button></form>';
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:9999;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:20px;overflow:auto';
+  overlay.innerHTML = '<form id="sync-login" style="width:100%;max-width:380px;max-height:100%;overflow:auto"><h2>ورود به فرا ماساژ</h2><label for="sync-email">ایمیل حساب مشترک</label><input id="sync-email" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" inputmode="email" dir="ltr" required><label for="sync-password">رمز عبور</label><input id="sync-password" type="password" autocomplete="current-password" dir="ltr" required><p id="sync-message" aria-live="polite"></p><button id="sync-submit" class="b p" type="submit">ورود</button><small style="display:block;margin-top:12px">نسخهٔ بررسی ورود ۳</small><pre id="sync-login-report" dir="ltr" aria-live="polite" hidden style="font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere;text-align:left"></pre></form>';
   document.body.appendChild(overlay);
   var lock = document.createElement('div');
   lock.style.cssText = 'position:fixed;inset:0;z-index:9998;background:rgba(0,0,0,.3);display:none;align-items:center;justify-content:center;color:white;font-size:18px';
@@ -192,32 +194,98 @@
   saveSv = function () { schedule('svcs'); };
   saveG = function () { schedule('groups'); };
   saveC = function () { schedule('contacts'); };
+
+  function safeAuthCode(error) {
+    return error && typeof error.code === 'string' && /^auth\/[a-z-]+$/.test(error.code) ? error.code : 'auth/unknown';
+  }
+  function startLoginTrace() {
+    var originalFetch = window.fetch;
+    var entries = [];
+    var started = Date.now();
+    function stage(input) {
+      // Only inspect the URL to classify a known endpoint. Never retain its query,
+      // request headers/body, response body, credentials, or token values.
+      var url = typeof input === 'string' ? input : input && input.url;
+      if (typeof url !== 'string') return '';
+      var match = /^https:\/\/identitytoolkit\.googleapis\.com\/(v1\/accounts:(signInWithPassword|lookup)|v2\/recaptchaConfig)(?:\?|$)/.exec(url);
+      if (match) return match[2] === 'signInWithPassword' ? 'sign-in' : match[2] === 'lookup' ? 'profile' : 'verification-config';
+      return /^https:\/\/securetoken\.googleapis\.com\/v1\/token(?:\?|$)/.test(url) ? 'token' : '';
+    }
+    function failed(entry, error) {
+      if (entry) entry.result = error && error.name === 'AbortError' ? 'ABORTED' : 'FETCH_FAILED';
+    }
+    var wrappedFetch = function () {
+      var label = stage(arguments[0]);
+      var entry = label && entries.length < 12 ? { stage: label, result: 'PENDING' } : null;
+      if (entry) entries.push(entry);
+      var promise;
+      try { promise = originalFetch.apply(window, arguments); }
+      catch (error) { failed(entry, error); throw error; }
+      return promise.then(function (response) {
+        if (entry) {
+          var status = Number.isInteger(response.status) && response.status >= 0 && response.status <= 599 ? response.status : 'unknown';
+          var type = response.headers.get('content-type') || '';
+          entry.result = 'HTTP ' + status + (/application\/json/i.test(type) ? ' JSON' : ' NON_JSON');
+        }
+        return response;
+      }, function (error) { failed(entry, error); throw error; });
+    };
+    if (typeof originalFetch === 'function') window.fetch = wrappedFetch;
+    return function (code) {
+      if (window.fetch === wrappedFetch) window.fetch = originalFetch;
+      return ['Fara login diagnostic v3', 'Auth: ' + code, 'Initialization: ' + (authInitialized ? 'ready' : 'pending'), 'Duration: ' + (Date.now() - started) + ' ms']
+        .concat(entries.length ? entries.map(function (entry) { return entry.stage + ': ' + entry.result; }) : ['No auth fetch observed'])
+        .join('\n');
+    };
+  }
   document.getElementById('sync-login').addEventListener('submit', function (event) {
     event.preventDefault();
+    if (loginRunning) return;
+    loginRunning = true;
     var email = document.getElementById('sync-email').value.trim();
     var password = document.getElementById('sync-password');
+    var submit = document.getElementById('sync-submit');
+    var diagnostic = document.getElementById('sync-login-report');
+    submit.disabled = true;
+    diagnostic.hidden = true;
+    diagnostic.textContent = '';
     document.getElementById('sync-message').textContent = 'در حال ورود…';
-    firebase.auth().signInWithEmailAndPassword(email, password.value).catch(function (error) {
-      var code = error && typeof error.code === 'string' && /^auth\/[a-z-]+$/.test(error.code) ? error.code : '';
+    var finishTrace = startLoginTrace();
+    Promise.resolve().then(function () {
+      return firebase.auth().signInWithEmailAndPassword(email, password.value);
+    }).then(function () {
+      finishTrace('success');
+    }, function (error) {
+      var code = safeAuthCode(error);
+      var trace = finishTrace(code);
       var messages = {
         'auth/invalid-credential': 'ایمیل یا رمز ورود درست نیست.',
         'auth/wrong-password': 'ایمیل یا رمز ورود درست نیست.',
         'auth/user-not-found': 'ایمیل یا رمز ورود درست نیست.',
         'auth/invalid-email': 'نشانی ایمیل معتبر نیست.',
-        'auth/network-request-failed': 'اتصال به سرویس ورود برقرار نشد؛ اینترنت را بررسی کنید.',
+        'auth/network-request-failed': 'یکی از مراحل ورود انجام نشد. متن گزارش پایین را برای بررسی بفرستید.',
         'auth/too-many-requests': 'تلاش‌های ورود بیش از حد بوده است؛ کمی بعد دوباره تلاش کنید.',
         'auth/user-disabled': 'این حساب غیرفعال است.',
         'auth/operation-not-allowed': 'روش ورود این حساب در سرویس فعال نیست.'
       };
       document.getElementById('sync-message').textContent = (messages[code] || 'ورود انجام نشد؛ دوباره تلاش کنید.') + (code ? ' (' + code + ')' : '');
-    }).then(function () { password.value = ''; });
+      if (code === 'auth/network-request-failed' || code === 'auth/internal-error' || code === 'auth/unknown') {
+        diagnostic.textContent = trace;
+        diagnostic.hidden = false;
+      }
+    }).then(function () {
+      password.value = '';
+      loginRunning = false;
+      submit.disabled = false;
+    });
   });
   try {
     if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
     state.ref = firebase.firestore().collection('faramassage_data').doc('shared');
     firebase.auth().onAuthStateChanged(function (user) {
+      authInitialized = true;
       if (!user || user.isAnonymous) { overlay.style.display = 'flex'; return; }
-      document.getElementById('sync-message').textContent = 'در حال دریافت اطلاعات…';
+      document.getElementById('sync-message').textContent = 'ورود انجام شد؛ در حال دریافت اطلاعات…';
       state.ref.onSnapshot({ includeMetadataChanges: true }, receive, function () {
         document.getElementById('sync-message').textContent = 'دسترسی به اطلاعات ابری ممکن نیست.';
         report('اتصال امن به پایگاه داده برقرار نشد.', true);
