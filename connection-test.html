@@ -3,44 +3,137 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>بررسی اتصال فرا ماساژ</title>
+  <title>بررسی اتصال فرا ماساژ — نسخه ۲</title>
   <style>
     body { font: 17px/1.8 Tahoma, sans-serif; max-width: 38rem; margin: 2rem auto; padding: 0 1rem; color: #23271a; background: #fff; }
     button { padding: .7rem 1.2rem; background: #53652a; color: white; border: 0; border-radius: .5rem; font: inherit; cursor: pointer; }
+    button:disabled { opacity: .6; cursor: default; }
     #result { white-space: pre-wrap; direction: ltr; text-align: left; overflow-wrap: anywhere; padding: 1rem; background: #f2f4ed; border-radius: .5rem; }
   </style>
 </head>
 <body>
-  <h1>بررسی اتصال فرا ماساژ</h1>
+  <h1>بررسی اتصال فرا ماساژ — نسخه ۲</h1>
   <p>این آزمایش بدون دریافت ایمیل، رمز یا اطلاعات نوبت‌ها، اتصال به سرویس ورود را بررسی می‌کند.</p>
   <button id="start" type="button">شروع بررسی</button>
-  <p>پس از پایان، متن کادر را برای پشتیبانی بفرستید.</p>
+  <p>ممکن است بررسی حدود یک دقیقه طول بکشد. پاسخ «ایمیل ارسال نشده» در این آزمایش طبیعی است. پس از نمایش «پایان بررسی»، همهٔ متن کادر را بفرستید.</p>
   <div id="result" aria-live="polite">هنوز بررسی نشده است.</div>
   <script>
-    document.getElementById('start').addEventListener('click', async function () {
+    (function () {
+      'use strict';
+      var config = {
+        apiKey: 'AIzaSyCbwYye01xSwHHBFCh360-ZmkIu8gjKqyk',
+        authDomain: 'time-office-2f224.firebaseapp.com',
+        projectId: 'time-office-2f224',
+        appId: '1:812446912014:web:76b1577259f4897acbf65f'
+      };
       var output = document.getElementById('result');
       var button = document.getElementById('start');
-      button.disabled = true;
-      output.textContent = 'Checking…';
-      var controller = new AbortController();
-      var timer = setTimeout(function () { controller.abort(); }, 15000);
-      try {
-        var response = await fetch('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=AIzaSyCbwYye01xSwHHBFCh360-ZmkIu8gjKqyk', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ returnSecureToken: true }),
-          signal: controller.signal
-        });
-        var value = await response.json().catch(function () { return null; });
-        var error = value && value.error && typeof value.error.message === 'string' ? value.error.message : '';
-        output.textContent = 'Firebase login endpoint: HTTP ' + response.status + (error ? '\nService response: ' + error.replace(/[^A-Z0-9_ :.-]/gi, '').slice(0, 120) : '');
-      } catch (error) {
-        output.textContent = 'Firebase login endpoint: CONNECTION FAILED\nError: ' + (error && error.name ? error.name : 'unknown');
-      } finally {
-        clearTimeout(timer);
-        button.disabled = false;
+
+      function line(text) { output.textContent += '\n' + text; }
+      function safeError(error) {
+        if (error && typeof error.code === 'string' && /^auth\/[a-z-]+$/.test(error.code)) return error.code;
+        if (error && typeof error.name === 'string' && /^[a-zA-Z]+$/.test(error.name)) return error.name;
+        return 'unknown';
       }
-    });
+      async function request(label, url, body, sdkHeaders) {
+        var controller = new AbortController();
+        var timer = setTimeout(function () { controller.abort(); }, 15000);
+        var started = Date.now();
+        var headers = { 'Content-Type': 'application/json' };
+        var options = { method: 'POST', headers: headers, body: JSON.stringify(body), signal: controller.signal };
+        if (sdkHeaders) {
+          headers['X-Client-Version'] = 'Browser/JsCore/10.8.0/FirebaseCore-web';
+          headers['X-Firebase-gmpid'] = config.appId;
+          options.referrerPolicy = 'no-referrer';
+        }
+        try {
+          var response = await fetch(url + '?key=' + config.apiKey, options);
+          var value = await response.json().catch(function () { return null; });
+          var message = value && value.error && value.error.message;
+          var code = typeof message === 'string' ? message.split(' : ')[0] : '';
+          line(label + ': HTTP ' + response.status + (code && /^[A-Z0-9_]+$/.test(code) ? ' / ' + code : ' / unrecognized response') + ' (' + (Date.now() - started) + ' ms)');
+        } catch (error) {
+          line(label + ': FAILED / ' + safeError(error) + ' (' + (Date.now() - started) + ' ms)');
+        } finally { clearTimeout(timer); }
+      }
+      function loadScript(file) {
+        return new Promise(function (resolve, reject) {
+          var script = document.createElement('script');
+          var timer = setTimeout(function () { finish(new Error('timeout')); }, 15000);
+          function finish(error) {
+            clearTimeout(timer);
+            script.onload = script.onerror = null;
+            if (error) { script.remove(); reject(error); } else resolve();
+          }
+          script.onload = function () { finish(); };
+          script.onerror = function () { finish(new Error('load failed')); };
+          script.src = 'https://www.gstatic.com/firebasejs/10.8.0/' + file;
+          document.head.appendChild(script);
+        });
+      }
+      function bounded(label, operation) {
+        var started = Date.now();
+        return new Promise(function (resolve) {
+          var done = false;
+          function finish(result) {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            line(label + ': ' + result + ' (' + (Date.now() - started) + ' ms)');
+            resolve();
+          }
+          var timer = setTimeout(function () { finish('TIMEOUT'); }, 45000);
+          Promise.resolve().then(operation).then(function () { finish('OK'); }, function (error) { finish(safeError(error)); });
+        });
+      }
+      async function testSdk() {
+        try {
+          await loadScript('firebase-app-compat.js');
+          line('Firebase app library: OK');
+          await loadScript('firebase-auth-compat.js');
+          line('Firebase auth library: OK / ' + firebase.SDK_VERSION);
+        } catch (error) { line('Firebase library loading: FAILED'); return; }
+        var app;
+        var unsubscribe;
+        try {
+          // A fresh app name isolates this probe from the real account's saved session.
+          app = firebase.initializeApp(config, 'connection-probe-' + Date.now() + '-' + Math.random().toString(36).slice(2));
+          var auth = app.auth();
+          await Promise.all([
+            bounded('SDK initialization', function () {
+              return new Promise(function (resolve, reject) {
+                unsubscribe = auth.onAuthStateChanged(function () { resolve(); }, reject);
+              });
+            }),
+            bounded('SDK empty-email request', function () {
+              // Empty values cannot authenticate anyone or read appointment data.
+              return auth.signInWithEmailAndPassword('', '');
+            })
+          ]);
+        } catch (error) { line('SDK setup: ' + safeError(error)); }
+        finally {
+          if (unsubscribe) unsubscribe();
+          if (app) await app.delete().catch(function () {});
+        }
+      }
+      button.addEventListener('click', async function () {
+        button.disabled = true;
+        output.textContent = 'Fara connection diagnostic v2';
+        if (typeof fetch !== 'function' || typeof AbortController !== 'function') {
+          line('Browser network features: UNSUPPORTED');
+          line('پایان بررسی');
+          return;
+        }
+        await Promise.all([
+          request('Basic login endpoint', 'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword', { returnSecureToken: true }, false),
+          request('Login with SDK-like headers', 'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword', { returnSecureToken: true, email: '', password: '', clientType: 'CLIENT_TYPE_WEB' }, true),
+          request('Account lookup endpoint', 'https://identitytoolkit.googleapis.com/v1/accounts:lookup', {}, true),
+          request('Token endpoint', 'https://securetoken.googleapis.com/v1/token', { grant_type: 'refresh_token', refresh_token: '' }, false),
+          testSdk()
+        ]);
+        line('پایان بررسی');
+      });
+    })();
   </script>
 </body>
 </html>
